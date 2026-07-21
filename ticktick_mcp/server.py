@@ -1434,5 +1434,74 @@ async def ticktick_get_habit(params: HabitIdInput) -> str:
         return _handle_error(e)
 
 
+class CreateHabitInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    name: str = Field(..., max_length=1000)
+    icon_res: Optional[str] = None
+    color: Optional[str] = None
+    type: Optional[str] = None
+    goal: Optional[float] = None
+    step: Optional[float] = None
+    unit: Optional[str] = None
+    repeat_rule: Optional[str] = None
+    reminders: Optional[List[str]] = None
+    record_enable: Optional[bool] = None
+
+
+class UpdateHabitInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    habit_id: str = Field(..., min_length=1)
+    name: Optional[str] = None
+    icon_res: Optional[str] = None
+    color: Optional[str] = None
+    type: Optional[str] = None
+    goal: Optional[float] = None
+    step: Optional[float] = None
+    unit: Optional[str] = None
+    repeat_rule: Optional[str] = None
+    reminders: Optional[List[str]] = None
+    record_enable: Optional[bool] = None
+
+
+def _build_habit_payload(params) -> Dict[str, Any]:
+    """Build a camelCase JSON payload from a habit input model."""
+    payload: Dict[str, Any] = {}
+    for key in ("name", "color", "type", "goal", "step", "unit", "reminders"):
+        val = getattr(params, key)
+        if val is not None:
+            payload[key] = val
+    if params.icon_res is not None:
+        payload["iconRes"] = params.icon_res
+    if params.repeat_rule is not None:
+        payload["repeatRule"] = params.repeat_rule
+    if params.record_enable is not None:
+        payload["recordEnable"] = params.record_enable
+    return payload
+
+
+@mcp.tool(name="ticktick_create_habit",
+    annotations={"title":"Create Habit","readOnlyHint":False,"destructiveHint":False,"idempotentHint":False,"openWorldHint":True})
+async def ticktick_create_habit(params: CreateHabitInput) -> str:
+    """Create a new habit."""
+    try:
+        payload = _build_habit_payload(params)
+        habit = await _make_request("POST", "habit", json=payload)
+        return json.dumps({"habit": habit}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+@mcp.tool(name="ticktick_update_habit",
+    annotations={"title":"Update Habit","readOnlyHint":False,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_update_habit(params: UpdateHabitInput) -> str:
+    """Update an existing habit by ID."""
+    try:
+        payload = _build_habit_payload(params)
+        habit = await _make_request("POST", f"habit/{params.habit_id}", json=payload)
+        return json.dumps({"habit": habit}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
 if __name__ == "__main__":
     mcp.run()
