@@ -300,9 +300,9 @@ class FilterTasksInput(BaseModel):
     priority: Optional[int] = Field(default=None, description="Filter by priority: 0=None, 1=Low, 3=Medium, 5=High")
     project_id: Optional[str] = Field(default=None, description="Filter to a specific project")
     tag: Optional[str] = Field(default=None, description="Filter by tag name")
-    due_before: Optional[str] = Field(default=None, description="Only tasks due before this date (ISO format, e.g. '2026-04-15')")
-    due_after: Optional[str] = Field(default=None, description="Only tasks due after this date (ISO format)")
-    status: Optional[str] = Field(default="active", description="'active' (default) or 'all' to include completed")
+    start_date: Optional[str] = Field(default=None, description="Only tasks with startDate >= this (ISO)")
+    end_date: Optional[str] = Field(default=None, description="Only tasks with startDate <= this (ISO)")
+    status: Optional[str] = Field(default="active", description="'active' (default), 'completed', or 'all'")
 
 
 class CompletedTasksInput(BaseModel):
@@ -1159,40 +1159,27 @@ async def ticktick_batch_update_tasks(params: BatchUpdateInput) -> str:
     },
 )
 async def ticktick_filter_tasks(params: FilterTasksInput) -> str:
-    """Filter tasks across projects by multiple conditions at once: priority, tag,
-    due date range, project, and status. All filters are optional and combined with AND logic.
-
-    Examples:
-        - "Show high priority tasks due before Friday"
-        - "Find all tasks tagged 'work' that are overdue"
-        - "List medium priority tasks in my Personal project"
-    """
+    """Filter tasks server-side via POST /task/filter. Filters by startDate,
+    priority, tag, project, and status (active/completed/all)."""
     try:
-        def matches(task: Dict[str, Any]) -> bool:
-            if params.status == "active" and task.get("status") == 2:
-                return False
-            if params.priority is not None and task.get("priority", 0) != params.priority:
-                return False
-            if params.tag is not None and params.tag not in task.get("tags", []):
-                return False
-            if params.project_id is not None and task.get("projectId") != params.project_id:
-                return False
-            if params.due_before or params.due_after:
-                dt = _parse_task_date(task.get("dueDate"))
-                if dt is None:
-                    return False
-                if params.due_before:
-                    cutoff = datetime.fromisoformat(params.due_before.replace("Z", "+00:00"))
-                    if dt.date() > cutoff.date():
-                        return False
-                if params.due_after:
-                    cutoff = datetime.fromisoformat(params.due_after.replace("Z", "+00:00"))
-                    if dt.date() < cutoff.date():
-                        return False
-            return True
+        # Map status string to TickTick status codes
+        status_map = {"active": [0], "completed": [2], "all": [0, 2]}
+        status_codes = status_map.get(params.status, [0])
 
-        tasks = await _get_all_tasks_filtered(filter_fn=matches)
-        result = [_format_task(t) | {"project_name": t.get("_project_name")} for t in tasks]
+        payload: Dict[str, Any] = {"status": status_codes}
+        if params.project_id:
+            payload["projectIds"] = [params.project_id]
+        if params.priority is not None:
+            payload["priority"] = [params.priority]
+        if params.tag:
+            payload["tag"] = [params.tag]
+        if params.start_date:
+            payload["startDate"] = _normalize_due_date(params.start_date)
+        if params.end_date:
+            payload["endDate"] = _normalize_due_date(params.end_date)
+
+        tasks = await _make_request("POST", "task/filter", json=payload)
+        result = [_format_task(t) for t in tasks]
         filters_applied = {k: v for k, v in params.model_dump().items() if v is not None}
         return json.dumps({"filters": filters_applied, "count": len(result), "tasks": result}, indent=2)
     except Exception as e:
