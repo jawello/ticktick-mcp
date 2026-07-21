@@ -25,3 +25,28 @@ async def test_get_focus_rejects_invalid_type(mock_api):
     from ticktick_mcp.server import GetFocusInput
     with pytest.raises(Exception):
         GetFocusInput(from_date="2026-07-01", to_date="2026-07-14", focus_type=5)
+
+
+async def test_get_focus_by_id(mock_api):
+    mock_api.return_value = {"id":"f1","type":0,"duration":1500}
+    from ticktick_mcp.server import ticktick_get_focus_by_id, FocusByIdInput
+    result = json.loads(await ticktick_get_focus_by_id(
+        FocusByIdInput(focus_id="f1", focus_type=0)
+    ))
+    call = mock_api.await_args
+    assert call.args[0] == "GET"
+    assert call.args[1] == "focus/f1"
+    assert call.kwargs["params"]["type"] == 0
+    assert result["focus"]["id"] == "f1"
+
+async def test_delete_focus(mock_api):
+    mock_api.return_value = {"id":"f1","type":0}
+    from ticktick_mcp.server import ticktick_delete_focus, FocusByIdInput
+    result = json.loads(await ticktick_delete_focus(
+        FocusByIdInput(focus_id="f1", focus_type=0)
+    ))
+    call = mock_api.await_args
+    assert call.args[0] == "DELETE"
+    assert call.args[1] == "focus/f1"
+    assert call.kwargs["params"]["type"] == 0
+    assert result["success"] is True

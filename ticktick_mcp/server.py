@@ -1375,5 +1375,33 @@ async def ticktick_get_focus(params: GetFocusInput) -> str:
         return _handle_error(e)
 
 
+class FocusByIdInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    focus_id: str = Field(..., min_length=1)
+    focus_type: int = Field(..., description="0=Pomodoro, 1=Timing", ge=0, le=1)
+
+
+@mcp.tool(name="ticktick_get_focus_by_id",
+    annotations={"title":"Get Focus by ID","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_get_focus_by_id(params: FocusByIdInput) -> str:
+    """Get a single focus/pomodoro session by ID."""
+    try:
+        focus = await _make_request("GET", f"focus/{params.focus_id}", params={"type": params.focus_type})
+        return json.dumps({"focus": focus}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+@mcp.tool(name="ticktick_delete_focus",
+    annotations={"title":"Delete Focus","readOnlyHint":False,"destructiveHint":True,"idempotentHint":False,"openWorldHint":True})
+async def ticktick_delete_focus(params: FocusByIdInput) -> str:
+    """Delete a focus/pomodoro session by ID."""
+    try:
+        await _make_request("DELETE", f"focus/{params.focus_id}", params={"type": params.focus_type})
+        return json.dumps({"success": True}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
 if __name__ == "__main__":
     mcp.run()
