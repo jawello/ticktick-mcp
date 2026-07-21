@@ -1403,5 +1403,36 @@ async def ticktick_delete_focus(params: FocusByIdInput) -> str:
         return _handle_error(e)
 
 
+# =====================
+# TOOLS: Habit API
+# =====================
+
+class HabitIdInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    habit_id: str = Field(..., min_length=1)
+
+
+@mcp.tool(name="ticktick_get_all_habits",
+    annotations={"title":"Get All Habits","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_get_all_habits() -> str:
+    """Get all habits for the current user."""
+    try:
+        habits = await _make_request("GET", "habit")
+        return json.dumps({"count": len(habits), "habits": habits}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+@mcp.tool(name="ticktick_get_habit",
+    annotations={"title":"Get Habit by ID","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_get_habit(params: HabitIdInput) -> str:
+    """Get a single habit by ID."""
+    try:
+        habit = await _make_request("GET", f"habit/{params.habit_id}")
+        return json.dumps({"habit": habit}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
 if __name__ == "__main__":
     mcp.run()
