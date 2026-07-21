@@ -1503,5 +1503,61 @@ async def ticktick_update_habit(params: UpdateHabitInput) -> str:
         return _handle_error(e)
 
 
+class CreateCheckinInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    habit_id: str = Field(..., min_length=1)
+    stamp: int = Field(..., description="Date stamp YYYYMMDD, e.g. 20260714")
+    time: Optional[str] = None
+    op_time: Optional[str] = None
+    value: Optional[float] = 1.0
+    goal: Optional[float] = 1.0
+    status: Optional[int] = None
+
+
+class GetCheckinsInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    habit_ids: List[str] = Field(..., min_length=1)
+    from_stamp: int = Field(..., description="Start date YYYYMMDD")
+    to_stamp: int = Field(..., description="End date YYYYMMDD")
+
+
+@mcp.tool(name="ticktick_create_habit_checkin",
+    annotations={"title":"Create Habit Checkin","readOnlyHint":False,"destructiveHint":False,"idempotentHint":False,"openWorldHint":True})
+async def ticktick_create_habit_checkin(params: CreateCheckinInput) -> str:
+    """Create a habit check-in (log progress for a date)."""
+    try:
+        payload: Dict[str, Any] = {"stamp": params.stamp}
+        if params.time is not None:
+            payload["time"] = params.time
+        if params.op_time is not None:
+            payload["opTime"] = params.op_time
+        if params.value is not None:
+            payload["value"] = params.value
+        if params.goal is not None:
+            payload["goal"] = params.goal
+        if params.status is not None:
+            payload["status"] = params.status
+        checkin = await _make_request("POST", f"habit/{params.habit_id}/checkin", json=payload)
+        return json.dumps({"checkin": checkin}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+@mcp.tool(name="ticktick_get_habit_checkins",
+    annotations={"title":"Get Habit Checkins","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_get_habit_checkins(params: GetCheckinsInput) -> str:
+    """Get habit check-ins for one or more habits in a date range (stamps YYYYMMDD)."""
+    try:
+        qp = {
+            "habitIds": ",".join(params.habit_ids),
+            "from": params.from_stamp,
+            "to": params.to_stamp,
+        }
+        checkins = await _make_request("GET", "habit/checkins", params=qp)
+        return json.dumps({"count": len(checkins), "checkins": checkins}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
 if __name__ == "__main__":
     mcp.run()
