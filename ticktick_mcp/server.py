@@ -1352,5 +1352,28 @@ async def ticktick_get_user_preferences() -> str:
         return _handle_error(e)
 
 
+# =====================
+# TOOLS: Focus API
+# =====================
+
+class GetFocusInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    from_date: str = Field(..., description="Range start (ISO date or datetime)")
+    to_date: str = Field(..., description="Range end (ISO date or datetime)")
+    focus_type: int = Field(..., description="0=Pomodoro, 1=Timing", ge=0, le=1)
+
+
+@mcp.tool(name="ticktick_get_focus",
+    annotations={"title":"Get Focus Sessions","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_get_focus(params: GetFocusInput) -> str:
+    """Get focus/pomodoro sessions in a time range. API caps range to 30 days."""
+    try:
+        qp = {"from": _normalize_due_date(params.from_date), "to": _normalize_due_date(params.to_date), "type": params.focus_type}
+        focuses = await _make_request("GET", "focus", params=qp)
+        return json.dumps({"count": len(focuses), "focuses": focuses}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
 if __name__ == "__main__":
     mcp.run()
