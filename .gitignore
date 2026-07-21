@@ -4,3 +4,7 @@ __pycache__/
 .venv/
 .env
 ~/.ticktick_mcp/
+dist/
+.venv/
+__pycache__/
+*.pyc

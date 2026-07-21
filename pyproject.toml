@@ -28,6 +28,12 @@ dependencies = [
     "pydantic>=2.0.0",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+
 [project.urls]
 Homepage = "https://github.com/Salen-Project/ticktick-mcp"
 Repository = "https://github.com/Salen-Project/ticktick-mcp"
