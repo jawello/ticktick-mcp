@@ -300,15 +300,17 @@ class FilterTasksInput(BaseModel):
     priority: Optional[int] = Field(default=None, description="Filter by priority: 0=None, 1=Low, 3=Medium, 5=High")
     project_id: Optional[str] = Field(default=None, description="Filter to a specific project")
     tag: Optional[str] = Field(default=None, description="Filter by tag name")
-    due_before: Optional[str] = Field(default=None, description="Only tasks due before this date (ISO format, e.g. '2026-04-15')")
-    due_after: Optional[str] = Field(default=None, description="Only tasks due after this date (ISO format)")
-    status: Optional[str] = Field(default="active", description="'active' (default) or 'all' to include completed")
+    start_date: Optional[str] = Field(default=None, description="Only tasks with startDate >= this (ISO)")
+    end_date: Optional[str] = Field(default=None, description="Only tasks with startDate <= this (ISO)")
+    status: Optional[str] = Field(default="active", description="'active' (default), 'completed', or 'all'")
 
 
 class CompletedTasksInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
 
     project_id: str = Field(..., description="Project ID to list completed tasks from", min_length=1)
+    start_date: Optional[str] = Field(default=None, description="Start of time range (ISO). Filters tasks where completedTime >= start_date")
+    end_date: Optional[str] = Field(default=None, description="End of time range (ISO). Filters tasks where completedTime <= end_date")
 
 
 # --- Helper: cross-project task filtering ---
@@ -1157,42 +1159,66 @@ async def ticktick_batch_update_tasks(params: BatchUpdateInput) -> str:
     },
 )
 async def ticktick_filter_tasks(params: FilterTasksInput) -> str:
-    """Filter tasks across projects by multiple conditions at once: priority, tag,
-    due date range, project, and status. All filters are optional and combined with AND logic.
-
-    Examples:
-        - "Show high priority tasks due before Friday"
-        - "Find all tasks tagged 'work' that are overdue"
-        - "List medium priority tasks in my Personal project"
-    """
+    """Filter tasks server-side via POST /task/filter. Filters by startDate,
+    priority, tag, project, and status (active/completed/all)."""
     try:
-        def matches(task: Dict[str, Any]) -> bool:
-            if params.status == "active" and task.get("status") == 2:
+        # Map status string to TickTick status codes
+        status_map = {"active": [0], "completed": [2], "all": [0, 2]}
+        status_codes = status_map.get(params.status, [0])
+
+        payload: Dict[str, Any] = {"status": status_codes}
+        if params.project_id:
+            payload["projectIds"] = [params.project_id]
+        if params.priority is not None:
+            payload["priority"] = [params.priority]
+        if params.tag:
+            payload["tag"] = [params.tag]
+        if params.start_date:
+            payload["startDate"] = _normalize_due_date(params.start_date)
+        if params.end_date:
+            payload["endDate"] = _normalize_due_date(params.end_date)
+
+        tasks = await _make_request("POST", "task/filter", json=payload)
+        result = [_format_task(t) for t in tasks]
+        filters_applied = {k: v for k, v in params.model_dump().items() if v is not None}
+        return json.dumps({"filters": filters_applied, "count": len(result), "tasks": result}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+class FilterByDueDateInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    due_after: Optional[str] = Field(default=None, description="Only active tasks with dueDate >= this (ISO)")
+    due_before: Optional[str] = Field(default=None, description="Only active tasks with dueDate <= this (ISO)")
+
+
+@mcp.tool(
+    name="ticktick_filter_by_due_date",
+    annotations={"title": "Filter Tasks by Due Date", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+)
+async def ticktick_filter_by_due_date(params: FilterByDueDateInput) -> str:
+    """Filter active tasks by due-date range (client-side over undone tasks)."""
+    try:
+        after = datetime.fromisoformat(params.due_after.replace("Z", "+00:00")).date() if params.due_after else None
+        before = datetime.fromisoformat(params.due_before.replace("Z", "+00:00")).date() if params.due_before else None
+
+        def matches(task):
+            if task.get("status") == 2:
                 return False
-            if params.priority is not None and task.get("priority", 0) != params.priority:
+            dt = _parse_task_date(task.get("dueDate"))
+            if dt is None:
                 return False
-            if params.tag is not None and params.tag not in task.get("tags", []):
+            d = dt.date()
+            if after and d < after:
                 return False
-            if params.project_id is not None and task.get("projectId") != params.project_id:
+            if before and d > before:
                 return False
-            if params.due_before or params.due_after:
-                dt = _parse_task_date(task.get("dueDate"))
-                if dt is None:
-                    return False
-                if params.due_before:
-                    cutoff = datetime.fromisoformat(params.due_before.replace("Z", "+00:00"))
-                    if dt.date() > cutoff.date():
-                        return False
-                if params.due_after:
-                    cutoff = datetime.fromisoformat(params.due_after.replace("Z", "+00:00"))
-                    if dt.date() < cutoff.date():
-                        return False
             return True
 
         tasks = await _get_all_tasks_filtered(filter_fn=matches)
+        tasks = [t for t in tasks if matches(t)]
         result = [_format_task(t) | {"project_name": t.get("_project_name")} for t in tasks]
-        filters_applied = {k: v for k, v in params.model_dump().items() if v is not None}
-        return json.dumps({"filters": filters_applied, "count": len(result), "tasks": result}, indent=2)
+        return json.dumps({"filters": params.model_dump(exclude_none=True), "count": len(result), "tasks": result}, indent=2)
     except Exception as e:
         return _handle_error(e)
 
@@ -1215,10 +1241,14 @@ async def ticktick_get_completed_tasks(params: CompletedTasksInput) -> str:
         - "Show me finished tasks"
     """
     try:
-        data = await _make_request("GET", f"project/{params.project_id}/data")
-        tasks = data.get("tasks", [])
-        completed = [t for t in tasks if t.get("status") == 2]
-        result = [_format_task(t) for t in completed]
+        payload = {"projectIds": [params.project_id]}
+        if params.start_date:
+            payload["startDate"] = _normalize_due_date(params.start_date)
+        if params.end_date:
+            payload["endDate"] = _normalize_due_date(params.end_date)
+
+        tasks = await _make_request("POST", "task/completed", json=payload)
+        result = [_format_task(t) for t in tasks]
         return json.dumps({"count": len(result), "tasks": result}, indent=2)
     except Exception as e:
         return _handle_error(e)
@@ -1318,6 +1348,213 @@ async def ticktick_get_user_preferences() -> str:
     try:
         prefs = await _make_request("GET", "user/preferences")
         return json.dumps(prefs, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+# =====================
+# TOOLS: Focus API
+# =====================
+
+class GetFocusInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    from_date: str = Field(..., description="Range start (ISO date or datetime)")
+    to_date: str = Field(..., description="Range end (ISO date or datetime)")
+    focus_type: int = Field(..., description="0=Pomodoro, 1=Timing", ge=0, le=1)
+
+
+@mcp.tool(name="ticktick_get_focus",
+    annotations={"title":"Get Focus Sessions","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_get_focus(params: GetFocusInput) -> str:
+    """Get focus/pomodoro sessions in a time range. API caps range to 30 days."""
+    try:
+        qp = {"from": _normalize_due_date(params.from_date), "to": _normalize_due_date(params.to_date), "type": params.focus_type}
+        focuses = await _make_request("GET", "focus", params=qp)
+        return json.dumps({"count": len(focuses), "focuses": focuses}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+class FocusByIdInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    focus_id: str = Field(..., min_length=1)
+    focus_type: int = Field(..., description="0=Pomodoro, 1=Timing", ge=0, le=1)
+
+
+@mcp.tool(name="ticktick_get_focus_by_id",
+    annotations={"title":"Get Focus by ID","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_get_focus_by_id(params: FocusByIdInput) -> str:
+    """Get a single focus/pomodoro session by ID."""
+    try:
+        focus = await _make_request("GET", f"focus/{params.focus_id}", params={"type": params.focus_type})
+        return json.dumps({"focus": focus}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+@mcp.tool(name="ticktick_delete_focus",
+    annotations={"title":"Delete Focus","readOnlyHint":False,"destructiveHint":True,"idempotentHint":False,"openWorldHint":True})
+async def ticktick_delete_focus(params: FocusByIdInput) -> str:
+    """Delete a focus/pomodoro session by ID."""
+    try:
+        await _make_request("DELETE", f"focus/{params.focus_id}", params={"type": params.focus_type})
+        return json.dumps({"success": True}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+# =====================
+# TOOLS: Habit API
+# =====================
+
+class HabitIdInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    habit_id: str = Field(..., min_length=1)
+
+
+@mcp.tool(name="ticktick_get_all_habits",
+    annotations={"title":"Get All Habits","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_get_all_habits() -> str:
+    """Get all habits for the current user."""
+    try:
+        habits = await _make_request("GET", "habit")
+        return json.dumps({"count": len(habits), "habits": habits}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+@mcp.tool(name="ticktick_get_habit",
+    annotations={"title":"Get Habit by ID","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_get_habit(params: HabitIdInput) -> str:
+    """Get a single habit by ID."""
+    try:
+        habit = await _make_request("GET", f"habit/{params.habit_id}")
+        return json.dumps({"habit": habit}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+class CreateHabitInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    name: str = Field(..., max_length=1000)
+    icon_res: Optional[str] = None
+    color: Optional[str] = None
+    type: Optional[str] = None
+    goal: Optional[float] = None
+    step: Optional[float] = None
+    unit: Optional[str] = None
+    repeat_rule: Optional[str] = None
+    reminders: Optional[List[str]] = None
+    record_enable: Optional[bool] = None
+
+
+class UpdateHabitInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    habit_id: str = Field(..., min_length=1)
+    name: Optional[str] = None
+    icon_res: Optional[str] = None
+    color: Optional[str] = None
+    type: Optional[str] = None
+    goal: Optional[float] = None
+    step: Optional[float] = None
+    unit: Optional[str] = None
+    repeat_rule: Optional[str] = None
+    reminders: Optional[List[str]] = None
+    record_enable: Optional[bool] = None
+
+
+def _build_habit_payload(params) -> Dict[str, Any]:
+    """Build a camelCase JSON payload from a habit input model."""
+    payload: Dict[str, Any] = {}
+    for key in ("name", "color", "type", "goal", "step", "unit", "reminders"):
+        val = getattr(params, key)
+        if val is not None:
+            payload[key] = val
+    if params.icon_res is not None:
+        payload["iconRes"] = params.icon_res
+    if params.repeat_rule is not None:
+        payload["repeatRule"] = params.repeat_rule
+    if params.record_enable is not None:
+        payload["recordEnable"] = params.record_enable
+    return payload
+
+
+@mcp.tool(name="ticktick_create_habit",
+    annotations={"title":"Create Habit","readOnlyHint":False,"destructiveHint":False,"idempotentHint":False,"openWorldHint":True})
+async def ticktick_create_habit(params: CreateHabitInput) -> str:
+    """Create a new habit."""
+    try:
+        payload = _build_habit_payload(params)
+        habit = await _make_request("POST", "habit", json=payload)
+        return json.dumps({"habit": habit}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+@mcp.tool(name="ticktick_update_habit",
+    annotations={"title":"Update Habit","readOnlyHint":False,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_update_habit(params: UpdateHabitInput) -> str:
+    """Update an existing habit by ID."""
+    try:
+        payload = _build_habit_payload(params)
+        habit = await _make_request("POST", f"habit/{params.habit_id}", json=payload)
+        return json.dumps({"habit": habit}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+class CreateCheckinInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    habit_id: str = Field(..., min_length=1)
+    stamp: int = Field(..., description="Date stamp YYYYMMDD, e.g. 20260714")
+    time: Optional[str] = None
+    op_time: Optional[str] = None
+    value: Optional[float] = 1.0
+    goal: Optional[float] = 1.0
+    status: Optional[int] = None
+
+
+class GetCheckinsInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    habit_ids: List[str] = Field(..., min_length=1)
+    from_stamp: int = Field(..., description="Start date YYYYMMDD")
+    to_stamp: int = Field(..., description="End date YYYYMMDD")
+
+
+@mcp.tool(name="ticktick_create_habit_checkin",
+    annotations={"title":"Create Habit Checkin","readOnlyHint":False,"destructiveHint":False,"idempotentHint":False,"openWorldHint":True})
+async def ticktick_create_habit_checkin(params: CreateCheckinInput) -> str:
+    """Create a habit check-in (log progress for a date)."""
+    try:
+        payload: Dict[str, Any] = {"stamp": params.stamp}
+        if params.time is not None:
+            payload["time"] = params.time
+        if params.op_time is not None:
+            payload["opTime"] = params.op_time
+        if params.value is not None:
+            payload["value"] = params.value
+        if params.goal is not None:
+            payload["goal"] = params.goal
+        if params.status is not None:
+            payload["status"] = params.status
+        checkin = await _make_request("POST", f"habit/{params.habit_id}/checkin", json=payload)
+        return json.dumps({"checkin": checkin}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
+@mcp.tool(name="ticktick_get_habit_checkins",
+    annotations={"title":"Get Habit Checkins","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
+async def ticktick_get_habit_checkins(params: GetCheckinsInput) -> str:
+    """Get habit check-ins for one or more habits in a date range (stamps YYYYMMDD)."""
+    try:
+        qp = {
+            "habitIds": ",".join(params.habit_ids),
+            "from": params.from_stamp,
+            "to": params.to_stamp,
+        }
+        checkins = await _make_request("GET", "habit/checkins", params=qp)
+        return json.dumps({"count": len(checkins), "checkins": checkins}, indent=2)
     except Exception as e:
         return _handle_error(e)
 
