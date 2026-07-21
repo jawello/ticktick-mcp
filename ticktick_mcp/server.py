@@ -1186,6 +1186,43 @@ async def ticktick_filter_tasks(params: FilterTasksInput) -> str:
         return _handle_error(e)
 
 
+class FilterByDueDateInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
+    due_after: Optional[str] = Field(default=None, description="Only active tasks with dueDate >= this (ISO)")
+    due_before: Optional[str] = Field(default=None, description="Only active tasks with dueDate <= this (ISO)")
+
+
+@mcp.tool(
+    name="ticktick_filter_by_due_date",
+    annotations={"title": "Filter Tasks by Due Date", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+)
+async def ticktick_filter_by_due_date(params: FilterByDueDateInput) -> str:
+    """Filter active tasks by due-date range (client-side over undone tasks)."""
+    try:
+        after = datetime.fromisoformat(params.due_after.replace("Z", "+00:00")).date() if params.due_after else None
+        before = datetime.fromisoformat(params.due_before.replace("Z", "+00:00")).date() if params.due_before else None
+
+        def matches(task):
+            if task.get("status") == 2:
+                return False
+            dt = _parse_task_date(task.get("dueDate"))
+            if dt is None:
+                return False
+            d = dt.date()
+            if after and d < after:
+                return False
+            if before and d > before:
+                return False
+            return True
+
+        tasks = await _get_all_tasks_filtered(filter_fn=matches)
+        tasks = [t for t in tasks if matches(t)]
+        result = [_format_task(t) | {"project_name": t.get("_project_name")} for t in tasks]
+        return json.dumps({"filters": params.model_dump(exclude_none=True), "count": len(result), "tasks": result}, indent=2)
+    except Exception as e:
+        return _handle_error(e)
+
+
 @mcp.tool(
     name="ticktick_get_completed_tasks",
     annotations={
