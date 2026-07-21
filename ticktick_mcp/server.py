@@ -309,6 +309,8 @@ class CompletedTasksInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
 
     project_id: str = Field(..., description="Project ID to list completed tasks from", min_length=1)
+    start_date: Optional[str] = Field(default=None, description="Start of time range (ISO). Filters tasks where completedTime >= start_date")
+    end_date: Optional[str] = Field(default=None, description="End of time range (ISO). Filters tasks where completedTime <= end_date")
 
 
 # --- Helper: cross-project task filtering ---
@@ -1215,10 +1217,14 @@ async def ticktick_get_completed_tasks(params: CompletedTasksInput) -> str:
         - "Show me finished tasks"
     """
     try:
-        data = await _make_request("GET", f"project/{params.project_id}/data")
-        tasks = data.get("tasks", [])
-        completed = [t for t in tasks if t.get("status") == 2]
-        result = [_format_task(t) for t in completed]
+        payload = {"projectIds": [params.project_id]}
+        if params.start_date:
+            payload["startDate"] = _normalize_due_date(params.start_date)
+        if params.end_date:
+            payload["endDate"] = _normalize_due_date(params.end_date)
+
+        tasks = await _make_request("POST", "task/completed", json=payload)
+        result = [_format_task(t) for t in tasks]
         return json.dumps({"count": len(result), "tasks": result}, indent=2)
     except Exception as e:
         return _handle_error(e)
