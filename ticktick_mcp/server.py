@@ -11,11 +11,16 @@ import os
 import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Annotated, Optional, List, Dict, Any
 
 import httpx
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import Field, StringConstraints
 from mcp.server.fastmcp import FastMCP
+
+# Tool arguments are flat: a single `params` object wrapping every argument is
+# a shape models routinely fail to produce, and a rejected call looks like a
+# broken server to a client that counts tool errors against the transport.
+StrippedStr = Annotated[str, StringConstraints(strip_whitespace=True)]
 
 # --- Constants ---
 API_BASE_URL = os.environ.get("TICKTICK_BASE_URL", "https://api.ticktick.com/open/v1")
@@ -173,146 +178,6 @@ def _format_task(task: Dict[str, Any]) -> Dict[str, Any]:
 
 # --- Input Models ---
 
-class CreateTaskInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    title: str = Field(..., description="Task title (e.g., 'Buy groceries', 'Call dentist')", min_length=1, max_length=500)
-    content: Optional[str] = Field(default=None, description="Task description or additional notes")
-    due_date: Optional[str] = Field(default=None, description="Due date in ISO format (e.g., '2026-03-20') or with time (e.g., '2026-03-20T10:00:00+0000')")
-    start_date: Optional[str] = Field(default=None, description="Start date in ISO format")
-    priority: Optional[int] = Field(default=0, description="Task priority: 0=None, 1=Low, 3=Medium, 5=High", ge=0, le=5)
-    project_id: Optional[str] = Field(default=None, description="Project ID to add the task to. Leave empty to add to Inbox.")
-    tags: Optional[List[str]] = Field(default=None, description="List of tag names to apply (e.g., ['work', 'urgent'])")
-
-
-class UpdateTaskInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    task_id: str = Field(..., description="ID of the task to update", min_length=1)
-    project_id: str = Field(..., description="ID of the project the task belongs to", min_length=1)
-    title: Optional[str] = Field(default=None, description="New task title")
-    content: Optional[str] = Field(default=None, description="New task description")
-    due_date: Optional[str] = Field(default=None, description="New due date (e.g., '2026-03-25' or '2026-03-25T09:00:00+0000')")
-    start_date: Optional[str] = Field(default=None, description="New start date")
-    priority: Optional[int] = Field(default=None, description="New priority: 0=None, 1=Low, 3=Medium, 5=High", ge=0, le=5)
-
-
-class TaskActionInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    task_id: str = Field(..., description="ID of the task", min_length=1)
-    project_id: str = Field(..., description="ID of the project the task belongs to", min_length=1)
-
-
-class GetTaskInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    task_id: str = Field(..., description="Task ID to retrieve", min_length=1)
-    project_id: str = Field(..., description="Project ID the task belongs to", min_length=1)
-
-
-class ListTasksInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    project_id: str = Field(..., description="Project ID to list tasks from", min_length=1)
-
-
-class CreateProjectInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    name: str = Field(..., description="Project name", min_length=1, max_length=200)
-    color: Optional[str] = Field(default=None, description="Color hex code (e.g., '#F18181')")
-    view_mode: Optional[str] = Field(default="list", description="View mode: 'list', 'kanban', or 'timeline'")
-
-
-class ProjectIdInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    project_id: str = Field(..., description="ID of the project", min_length=1)
-
-
-class SearchInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    query: str = Field(..., description="Search text (case-insensitive, matches title, content, and subtasks)", min_length=1)
-
-
-class PriorityFilterInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    priority: int = Field(..., description="Priority to filter by: 0=None, 1=Low, 3=Medium, 5=High")
-
-
-class DaysInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    days: int = Field(..., description="Number of days from today (0=today, 1=tomorrow, 7=next week)", ge=0)
-
-
-class BatchCreateInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    tasks: List[Dict[str, Any]] = Field(
-        ...,
-        description="List of task objects. Each must have 'title' (str). Optional: 'project_id', 'content', 'due_date', 'start_date', 'priority', 'tags'.",
-        min_length=1,
-    )
-
-
-class CreateSubtaskInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    title: str = Field(..., description="Subtask title", min_length=1)
-    parent_task_id: str = Field(..., description="ID of the parent task", min_length=1)
-    project_id: str = Field(..., description="Project ID (must match parent task's project)", min_length=1)
-    content: Optional[str] = Field(default=None, description="Subtask description")
-    priority: Optional[int] = Field(default=0, description="Priority: 0=None, 1=Low, 3=Medium, 5=High", ge=0, le=5)
-
-
-class MoveTaskInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    task_id: str = Field(..., description="ID of the task to move", min_length=1)
-    source_project_id: str = Field(..., description="Current project ID the task belongs to", min_length=1)
-    target_project_id: str = Field(..., description="Destination project ID to move the task to", min_length=1)
-
-
-class BulkCompleteInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    project_id: str = Field(..., description="Project ID containing the tasks", min_length=1)
-    task_ids: List[str] = Field(..., description="List of task IDs to mark as completed (max 20)", min_length=1, max_length=20)
-
-
-class BatchUpdateInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    tasks: List[Dict[str, Any]] = Field(
-        ...,
-        description="List of task update objects. Each must have 'task_id' and 'project_id'. Optional: 'title', 'content', 'due_date', 'start_date', 'priority'.",
-        min_length=1,
-    )
-
-
-class FilterTasksInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    priority: Optional[int] = Field(default=None, description="Filter by priority: 0=None, 1=Low, 3=Medium, 5=High")
-    project_id: Optional[str] = Field(default=None, description="Filter to a specific project")
-    tag: Optional[str] = Field(default=None, description="Filter by tag name")
-    start_date: Optional[str] = Field(default=None, description="Only tasks with startDate >= this (ISO)")
-    end_date: Optional[str] = Field(default=None, description="Only tasks with startDate <= this (ISO)")
-    status: Optional[str] = Field(default="active", description="'active' (default), 'completed', or 'all'")
-
-
-class CompletedTasksInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-
-    project_id: str = Field(..., description="Project ID to list completed tasks from", min_length=1)
-    start_date: Optional[str] = Field(default=None, description="Start of time range (ISO). Filters tasks where completedTime >= start_date")
-    end_date: Optional[str] = Field(default=None, description="End of time range (ISO). Filters tasks where completedTime <= end_date")
-
-
 # --- Helper: cross-project task filtering ---
 
 async def _get_all_tasks_filtered(filter_fn=None) -> List[Dict[str, Any]]:
@@ -385,14 +250,16 @@ async def ticktick_list_projects() -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_get_project(params: ProjectIdInput) -> str:
+async def ticktick_get_project(
+    project_id: Annotated[StrippedStr, Field(description="ID of the project", min_length=1)],
+) -> str:
     """Get details of a specific TickTick project by ID.
 
     Examples:
         - "Show me details of my Work project"
     """
     try:
-        project = await _make_request("GET", f"project/{params.project_id}")
+        project = await _make_request("GET", f"project/{project_id}")
         return json.dumps({
             "id": project.get("id"),
             "name": project.get("name"),
@@ -415,7 +282,11 @@ async def ticktick_get_project(params: ProjectIdInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_create_project(params: CreateProjectInput) -> str:
+async def ticktick_create_project(
+    name: Annotated[StrippedStr, Field(description="Project name", min_length=1, max_length=200)],
+    color: Annotated[Optional[StrippedStr], Field(description="Color hex code (e.g., '#F18181')")] = None,
+    view_mode: Annotated[Optional[StrippedStr], Field(description="View mode: 'list', 'kanban', or 'timeline'")] = 'list',
+) -> str:
     """Create a new project (task list) in TickTick.
 
     Examples:
@@ -423,11 +294,11 @@ async def ticktick_create_project(params: CreateProjectInput) -> str:
         - "Make a new kanban board called 'Sprint 12'"
     """
     try:
-        payload: Dict[str, Any] = {"name": params.name, "kind": "TASK"}
-        if params.color:
-            payload["color"] = params.color
-        if params.view_mode:
-            payload["viewMode"] = params.view_mode
+        payload: Dict[str, Any] = {"name": name, "kind": "TASK"}
+        if color:
+            payload["color"] = color
+        if view_mode:
+            payload["viewMode"] = view_mode
 
         project = await _make_request("POST", "project", json=payload)
         return json.dumps({"success": True, "project": {
@@ -449,15 +320,17 @@ async def ticktick_create_project(params: CreateProjectInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_delete_project(params: ProjectIdInput) -> str:
+async def ticktick_delete_project(
+    project_id: Annotated[StrippedStr, Field(description="ID of the project", min_length=1)],
+) -> str:
     """Permanently delete a TickTick project and all its tasks. Cannot be undone.
 
     Examples:
         - "Delete the old Sprint 10 project"
     """
     try:
-        await _make_request("DELETE", f"project/{params.project_id}")
-        return json.dumps({"success": True, "message": f"Project '{params.project_id}' deleted."})
+        await _make_request("DELETE", f"project/{project_id}")
+        return json.dumps({"success": True, "message": f"Project '{project_id}' deleted."})
     except Exception as e:
         return _handle_error(e)
 
@@ -476,7 +349,9 @@ async def ticktick_delete_project(params: ProjectIdInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_list_tasks(params: ListTasksInput) -> str:
+async def ticktick_list_tasks(
+    project_id: Annotated[StrippedStr, Field(description="Project ID to list tasks from", min_length=1)],
+) -> str:
     """List all active tasks in a specific TickTick project.
 
     Examples:
@@ -484,7 +359,7 @@ async def ticktick_list_tasks(params: ListTasksInput) -> str:
         - "What's on my to-do list?"
     """
     try:
-        data = await _make_request("GET", f"project/{params.project_id}/data")
+        data = await _make_request("GET", f"project/{project_id}/data")
         tasks = data.get("tasks", [])
         result = [_format_task(t) for t in tasks]
         return json.dumps(result, indent=2)
@@ -502,7 +377,15 @@ async def ticktick_list_tasks(params: ListTasksInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_create_task(params: CreateTaskInput) -> str:
+async def ticktick_create_task(
+    title: Annotated[StrippedStr, Field(description="Task title (e.g., 'Buy groceries', 'Call dentist')", min_length=1, max_length=500)],
+    content: Annotated[Optional[StrippedStr], Field(description="Task description or additional notes")] = None,
+    due_date: Annotated[Optional[StrippedStr], Field(description="Due date in ISO format (e.g., '2026-03-20') or with time (e.g., '2026-03-20T10:00:00+0000')")] = None,
+    start_date: Annotated[Optional[StrippedStr], Field(description="Start date in ISO format")] = None,
+    priority: Annotated[Optional[int], Field(description="Task priority: 0=None, 1=Low, 3=Medium, 5=High", ge=0, le=5)] = 0,
+    project_id: Annotated[Optional[StrippedStr], Field(description="Project ID to add the task to. Leave empty to add to Inbox.")] = None,
+    tags: Annotated[Optional[List[StrippedStr]], Field(description="List of tag names to apply (e.g., ['work', 'urgent'])")] = None,
+) -> str:
     """Create a new task in TickTick. If no project_id is provided, the task goes to Inbox.
 
     Examples:
@@ -511,20 +394,20 @@ async def ticktick_create_task(params: CreateTaskInput) -> str:
         - "Add 'Review report' to my Work project"
     """
     try:
-        payload: Dict[str, Any] = {"title": params.title}
+        payload: Dict[str, Any] = {"title": title}
 
-        if params.content:
-            payload["content"] = params.content
-        if params.due_date:
-            payload["dueDate"] = _normalize_due_date(params.due_date)
-        if params.start_date:
-            payload["startDate"] = _normalize_due_date(params.start_date)
-        if params.priority is not None:
-            payload["priority"] = params.priority
-        if params.project_id:
-            payload["projectId"] = params.project_id
-        if params.tags:
-            payload["tags"] = params.tags
+        if content:
+            payload["content"] = content
+        if due_date:
+            payload["dueDate"] = _normalize_due_date(due_date)
+        if start_date:
+            payload["startDate"] = _normalize_due_date(start_date)
+        if priority is not None:
+            payload["priority"] = priority
+        if project_id:
+            payload["projectId"] = project_id
+        if tags:
+            payload["tags"] = tags
 
         task = await _make_request("POST", "task", json=payload)
         return json.dumps({"success": True, "task": _format_task(task)}, indent=2)
@@ -542,14 +425,17 @@ async def ticktick_create_task(params: CreateTaskInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_get_task(params: GetTaskInput) -> str:
+async def ticktick_get_task(
+    task_id: Annotated[StrippedStr, Field(description="Task ID to retrieve", min_length=1)],
+    project_id: Annotated[StrippedStr, Field(description="Project ID the task belongs to", min_length=1)],
+) -> str:
     """Get full details of a specific TickTick task by ID.
 
     Examples:
         - "Show me the details of that task"
     """
     try:
-        task = await _make_request("GET", f"project/{params.project_id}/task/{params.task_id}")
+        task = await _make_request("GET", f"project/{project_id}/task/{task_id}")
         result = _format_task(task)
         result["created_time"] = _format_datetime(task.get("createdTime"))
         result["modified_time"] = _format_datetime(task.get("modifiedTime"))
@@ -568,7 +454,15 @@ async def ticktick_get_task(params: GetTaskInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_update_task(params: UpdateTaskInput) -> str:
+async def ticktick_update_task(
+    task_id: Annotated[StrippedStr, Field(description="ID of the task to update", min_length=1)],
+    project_id: Annotated[StrippedStr, Field(description="ID of the project the task belongs to", min_length=1)],
+    title: Annotated[Optional[StrippedStr], Field(description="New task title")] = None,
+    content: Annotated[Optional[StrippedStr], Field(description="New task description")] = None,
+    due_date: Annotated[Optional[StrippedStr], Field(description="New due date (e.g., '2026-03-25' or '2026-03-25T09:00:00+0000')")] = None,
+    start_date: Annotated[Optional[StrippedStr], Field(description="New start date")] = None,
+    priority: Annotated[Optional[int], Field(description="New priority: 0=None, 1=Low, 3=Medium, 5=High", ge=0, le=5)] = None,
+) -> str:
     """Update an existing TickTick task. Only provided fields are changed.
 
     Examples:
@@ -576,27 +470,27 @@ async def ticktick_update_task(params: UpdateTaskInput) -> str:
         - "Make task Y high priority"
     """
     try:
-        current = await _make_request("GET", f"project/{params.project_id}/task/{params.task_id}")
+        current = await _make_request("GET", f"project/{project_id}/task/{task_id}")
 
         payload: Dict[str, Any] = {
-            "id": params.task_id,
-            "projectId": params.project_id,
-            "title": params.title if params.title is not None else current.get("title"),
-            "content": params.content if params.content is not None else current.get("content"),
-            "priority": params.priority if params.priority is not None else current.get("priority", 0),
+            "id": task_id,
+            "projectId": project_id,
+            "title": title if title is not None else current.get("title"),
+            "content": content if content is not None else current.get("content"),
+            "priority": priority if priority is not None else current.get("priority", 0),
         }
 
-        if params.due_date is not None:
-            payload["dueDate"] = _normalize_due_date(params.due_date)
+        if due_date is not None:
+            payload["dueDate"] = _normalize_due_date(due_date)
         elif current.get("dueDate"):
             payload["dueDate"] = current.get("dueDate")
 
-        if params.start_date is not None:
-            payload["startDate"] = _normalize_due_date(params.start_date)
+        if start_date is not None:
+            payload["startDate"] = _normalize_due_date(start_date)
         elif current.get("startDate"):
             payload["startDate"] = current.get("startDate")
 
-        task = await _make_request("POST", f"task/{params.task_id}", json=payload)
+        task = await _make_request("POST", f"task/{task_id}", json=payload)
         return json.dumps({"success": True, "task": _format_task(task)}, indent=2)
     except Exception as e:
         return _handle_error(e)
@@ -612,7 +506,10 @@ async def ticktick_update_task(params: UpdateTaskInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_complete_task(params: TaskActionInput) -> str:
+async def ticktick_complete_task(
+    task_id: Annotated[StrippedStr, Field(description="ID of the task", min_length=1)],
+    project_id: Annotated[StrippedStr, Field(description="ID of the project the task belongs to", min_length=1)],
+) -> str:
     """Mark a TickTick task as completed.
 
     Examples:
@@ -621,9 +518,9 @@ async def ticktick_complete_task(params: TaskActionInput) -> str:
     """
     try:
         await _make_request(
-            "POST", f"project/{params.project_id}/task/{params.task_id}/complete"
+            "POST", f"project/{project_id}/task/{task_id}/complete"
         )
-        return json.dumps({"success": True, "message": f"Task '{params.task_id}' marked as completed."})
+        return json.dumps({"success": True, "message": f"Task '{task_id}' marked as completed."})
     except Exception as e:
         return _handle_error(e)
 
@@ -638,7 +535,10 @@ async def ticktick_complete_task(params: TaskActionInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_delete_task(params: TaskActionInput) -> str:
+async def ticktick_delete_task(
+    task_id: Annotated[StrippedStr, Field(description="ID of the task", min_length=1)],
+    project_id: Annotated[StrippedStr, Field(description="ID of the project the task belongs to", min_length=1)],
+) -> str:
     """Permanently delete a TickTick task. This action cannot be undone.
 
     Examples:
@@ -647,9 +547,9 @@ async def ticktick_delete_task(params: TaskActionInput) -> str:
     """
     try:
         await _make_request(
-            "DELETE", f"project/{params.project_id}/task/{params.task_id}"
+            "DELETE", f"project/{project_id}/task/{task_id}"
         )
-        return json.dumps({"success": True, "message": f"Task '{params.task_id}' has been deleted."})
+        return json.dumps({"success": True, "message": f"Task '{task_id}' has been deleted."})
     except Exception as e:
         return _handle_error(e)
 
@@ -664,7 +564,13 @@ async def ticktick_delete_task(params: TaskActionInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_create_subtask(params: CreateSubtaskInput) -> str:
+async def ticktick_create_subtask(
+    title: Annotated[StrippedStr, Field(description="Subtask title", min_length=1)],
+    parent_task_id: Annotated[StrippedStr, Field(description="ID of the parent task", min_length=1)],
+    project_id: Annotated[StrippedStr, Field(description="Project ID (must match parent task's project)", min_length=1)],
+    content: Annotated[Optional[StrippedStr], Field(description="Subtask description")] = None,
+    priority: Annotated[Optional[int], Field(description="Priority: 0=None, 1=Low, 3=Medium, 5=High", ge=0, le=5)] = 0,
+) -> str:
     """Create a subtask under an existing parent task.
 
     Examples:
@@ -672,14 +578,14 @@ async def ticktick_create_subtask(params: CreateSubtaskInput) -> str:
     """
     try:
         payload: Dict[str, Any] = {
-            "title": params.title,
-            "projectId": params.project_id,
-            "parentId": params.parent_task_id,
+            "title": title,
+            "projectId": project_id,
+            "parentId": parent_task_id,
         }
-        if params.content:
-            payload["content"] = params.content
-        if params.priority is not None:
-            payload["priority"] = params.priority
+        if content:
+            payload["content"] = content
+        if priority is not None:
+            payload["priority"] = priority
 
         task = await _make_request("POST", "task", json=payload)
         return json.dumps({"success": True, "subtask": _format_task(task)}, indent=2)
@@ -726,7 +632,9 @@ async def ticktick_get_all_tasks() -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_search_tasks(params: SearchInput) -> str:
+async def ticktick_search_tasks(
+    query: Annotated[StrippedStr, Field(description="Search text (case-insensitive, matches title, content, and subtasks)", min_length=1)],
+) -> str:
     """Search for tasks by title, content, or subtask titles across all projects.
 
     Examples:
@@ -734,7 +642,7 @@ async def ticktick_search_tasks(params: SearchInput) -> str:
         - "Find anything related to 'report'"
     """
     try:
-        query_lower = params.query.lower()
+        query_lower = query.lower()
 
         def matches(task: Dict[str, Any]) -> bool:
             if query_lower in task.get("title", "").lower():
@@ -748,7 +656,7 @@ async def ticktick_search_tasks(params: SearchInput) -> str:
 
         tasks = await _get_all_tasks_filtered(filter_fn=matches)
         result = [_format_task(t) | {"project_name": t.get("_project_name")} for t in tasks]
-        return json.dumps({"query": params.query, "count": len(result), "tasks": result}, indent=2)
+        return json.dumps({"query": query, "count": len(result), "tasks": result}, indent=2)
     except Exception as e:
         return _handle_error(e)
 
@@ -763,7 +671,9 @@ async def ticktick_search_tasks(params: SearchInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_get_tasks_by_priority(params: PriorityFilterInput) -> str:
+async def ticktick_get_tasks_by_priority(
+    priority: Annotated[int, Field(description="Priority to filter by: 0=None, 1=Low, 3=Medium, 5=High")],
+) -> str:
     """Get all tasks with a specific priority level across all projects.
 
     Examples:
@@ -771,14 +681,14 @@ async def ticktick_get_tasks_by_priority(params: PriorityFilterInput) -> str:
         - "What's marked as medium priority?" (priority=3)
     """
     try:
-        if params.priority not in PRIORITY_MAP:
+        if priority not in PRIORITY_MAP:
             return json.dumps({"error": f"Invalid priority. Valid values: {list(PRIORITY_MAP.keys())}"})
 
         tasks = await _get_all_tasks_filtered(
-            filter_fn=lambda t: t.get("priority", 0) == params.priority
+            filter_fn=lambda t: t.get("priority", 0) == priority
         )
         result = [_format_task(t) | {"project_name": t.get("_project_name")} for t in tasks]
-        label = PRIORITY_MAP[params.priority]
+        label = PRIORITY_MAP[priority]
         return json.dumps({"priority": label, "count": len(result), "tasks": result}, indent=2)
     except Exception as e:
         return _handle_error(e)
@@ -893,7 +803,9 @@ async def ticktick_get_tasks_due_this_week() -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_get_tasks_due_in_days(params: DaysInput) -> str:
+async def ticktick_get_tasks_due_in_days(
+    days: Annotated[int, Field(description="Number of days from today (0=today, 1=tomorrow, 7=next week)", ge=0)],
+) -> str:
     """Get all tasks due in exactly N days from today.
 
     Examples:
@@ -901,7 +813,7 @@ async def ticktick_get_tasks_due_in_days(params: DaysInput) -> str:
         - "What's due in 3 days?" (days=3)
     """
     try:
-        target = (datetime.now(timezone.utc) + timedelta(days=params.days)).date()
+        target = (datetime.now(timezone.utc) + timedelta(days=days)).date()
 
         def is_due_on_target(task: Dict[str, Any]) -> bool:
             dt = _parse_task_date(task.get("dueDate"))
@@ -909,7 +821,7 @@ async def ticktick_get_tasks_due_in_days(params: DaysInput) -> str:
 
         tasks = await _get_all_tasks_filtered(filter_fn=is_due_on_target)
         result = [_format_task(t) | {"project_name": t.get("_project_name")} for t in tasks]
-        label = "today" if params.days == 0 else f"in {params.days} day{'s' if params.days != 1 else ''}"
+        label = "today" if days == 0 else f"in {days} day{'s' if days != 1 else ''}"
         return json.dumps({"due": label, "date": str(target), "count": len(result), "tasks": result}, indent=2)
     except Exception as e:
         return _handle_error(e)
@@ -929,7 +841,9 @@ async def ticktick_get_tasks_due_in_days(params: DaysInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_batch_create_tasks(params: BatchCreateInput) -> str:
+async def ticktick_batch_create_tasks(
+    tasks: Annotated[List[Dict[str, Any]], Field(description="List of task objects. Each must have 'title' (str). Optional: 'project_id', 'content', 'due_date', 'start_date', 'priority', 'tags'.", min_length=1)],
+) -> str:
     """Create multiple tasks at once. Each task must have a 'title'. Optional fields:
     'project_id', 'content', 'due_date', 'start_date', 'priority', 'tags'.
 
@@ -940,7 +854,7 @@ async def ticktick_batch_create_tasks(params: BatchCreateInput) -> str:
         created = []
         failed = []
 
-        for i, task_data in enumerate(params.tasks):
+        for i, task_data in enumerate(tasks):
             try:
                 payload: Dict[str, Any] = {"title": task_data["title"]}
                 if task_data.get("project_id"):
@@ -1024,17 +938,21 @@ async def ticktick_get_focus_tasks() -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_move_task(params: MoveTaskInput) -> str:
+async def ticktick_move_task(
+    task_id: Annotated[StrippedStr, Field(description="ID of the task to move", min_length=1)],
+    source_project_id: Annotated[StrippedStr, Field(description="Current project ID the task belongs to", min_length=1)],
+    target_project_id: Annotated[StrippedStr, Field(description="Destination project ID to move the task to", min_length=1)],
+) -> str:
     """Move a task from one project to another.
 
     Examples:
         - "Move the dentist task to my Personal project"
     """
     try:
-        current = await _make_request("GET", f"project/{params.source_project_id}/task/{params.task_id}")
+        current = await _make_request("GET", f"project/{source_project_id}/task/{task_id}")
         payload = {
-            "id": params.task_id,
-            "projectId": params.target_project_id,
+            "id": task_id,
+            "projectId": target_project_id,
             "title": current.get("title"),
             "content": current.get("content"),
             "priority": current.get("priority", 0),
@@ -1046,7 +964,7 @@ async def ticktick_move_task(params: MoveTaskInput) -> str:
         if current.get("tags"):
             payload["tags"] = current["tags"]
 
-        task = await _make_request("POST", f"task/{params.task_id}", json=payload)
+        task = await _make_request("POST", f"task/{task_id}", json=payload)
         return json.dumps({"success": True, "task": _format_task(task)}, indent=2)
     except Exception as e:
         return _handle_error(e)
@@ -1062,7 +980,10 @@ async def ticktick_move_task(params: MoveTaskInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_complete_tasks_bulk(params: BulkCompleteInput) -> str:
+async def ticktick_complete_tasks_bulk(
+    project_id: Annotated[StrippedStr, Field(description="Project ID containing the tasks", min_length=1)],
+    task_ids: Annotated[List[StrippedStr], Field(description="List of task IDs to mark as completed (max 20)", min_length=1, max_length=20)],
+) -> str:
     """Mark multiple tasks in the same project as completed at once (max 20).
 
     Examples:
@@ -1071,10 +992,10 @@ async def ticktick_complete_tasks_bulk(params: BulkCompleteInput) -> str:
     try:
         completed = []
         failed = []
-        for task_id in params.task_ids:
+        for task_id in task_ids:
             try:
                 await _make_request(
-                    "POST", f"project/{params.project_id}/task/{task_id}/complete"
+                    "POST", f"project/{project_id}/task/{task_id}/complete"
                 )
                 completed.append(task_id)
             except Exception as ex:
@@ -1100,7 +1021,9 @@ async def ticktick_complete_tasks_bulk(params: BulkCompleteInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_batch_update_tasks(params: BatchUpdateInput) -> str:
+async def ticktick_batch_update_tasks(
+    tasks: Annotated[List[Dict[str, Any]], Field(description="List of task update objects. Each must have 'task_id' and 'project_id'. Optional: 'title', 'content', 'due_date', 'start_date', 'priority'.", min_length=1)],
+) -> str:
     """Update multiple tasks at once. Each task object must have 'task_id' and 'project_id'.
 
     Examples:
@@ -1111,7 +1034,7 @@ async def ticktick_batch_update_tasks(params: BatchUpdateInput) -> str:
         updated = []
         failed = []
 
-        for i, task_data in enumerate(params.tasks):
+        for i, task_data in enumerate(tasks):
             try:
                 task_id = task_data["task_id"]
                 project_id = task_data["project_id"]
@@ -1158,49 +1081,64 @@ async def ticktick_batch_update_tasks(params: BatchUpdateInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_filter_tasks(params: FilterTasksInput) -> str:
+async def ticktick_filter_tasks(
+    priority: Annotated[Optional[int], Field(description="Filter by priority: 0=None, 1=Low, 3=Medium, 5=High")] = None,
+    project_id: Annotated[Optional[StrippedStr], Field(description="Filter to a specific project")] = None,
+    tag: Annotated[Optional[StrippedStr], Field(description="Filter by tag name")] = None,
+    start_date: Annotated[Optional[StrippedStr], Field(description="Only tasks with startDate >= this (ISO)")] = None,
+    end_date: Annotated[Optional[StrippedStr], Field(description="Only tasks with startDate <= this (ISO)")] = None,
+    status: Annotated[Optional[StrippedStr], Field(description="'active' (default), 'completed', or 'all'")] = 'active',
+) -> str:
     """Filter tasks server-side via POST /task/filter. Filters by startDate,
     priority, tag, project, and status (active/completed/all)."""
     try:
         # Map status string to TickTick status codes
         status_map = {"active": [0], "completed": [2], "all": [0, 2]}
-        status_codes = status_map.get(params.status, [0])
+        status_codes = status_map.get(status, [0])
 
         payload: Dict[str, Any] = {"status": status_codes}
-        if params.project_id:
-            payload["projectIds"] = [params.project_id]
-        if params.priority is not None:
-            payload["priority"] = [params.priority]
-        if params.tag:
-            payload["tag"] = [params.tag]
-        if params.start_date:
-            payload["startDate"] = _normalize_due_date(params.start_date)
-        if params.end_date:
-            payload["endDate"] = _normalize_due_date(params.end_date)
+        if project_id:
+            payload["projectIds"] = [project_id]
+        if priority is not None:
+            payload["priority"] = [priority]
+        if tag:
+            payload["tag"] = [tag]
+        if start_date:
+            payload["startDate"] = _normalize_due_date(start_date)
+        if end_date:
+            payload["endDate"] = _normalize_due_date(end_date)
 
         tasks = await _make_request("POST", "task/filter", json=payload)
         result = [_format_task(t) for t in tasks]
-        filters_applied = {k: v for k, v in params.model_dump().items() if v is not None}
+        filters_applied = {
+            k: v
+            for k, v in {
+                "priority": priority,
+                "project_id": project_id,
+                "tag": tag,
+                "start_date": start_date,
+                "end_date": end_date,
+                "status": status,
+            }.items()
+            if v is not None
+        }
         return json.dumps({"filters": filters_applied, "count": len(result), "tasks": result}, indent=2)
     except Exception as e:
         return _handle_error(e)
-
-
-class FilterByDueDateInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-    due_after: Optional[str] = Field(default=None, description="Only active tasks with dueDate >= this (ISO)")
-    due_before: Optional[str] = Field(default=None, description="Only active tasks with dueDate <= this (ISO)")
 
 
 @mcp.tool(
     name="ticktick_filter_by_due_date",
     annotations={"title": "Filter Tasks by Due Date", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
 )
-async def ticktick_filter_by_due_date(params: FilterByDueDateInput) -> str:
+async def ticktick_filter_by_due_date(
+    due_after: Annotated[Optional[StrippedStr], Field(description="Only active tasks with dueDate >= this (ISO)")] = None,
+    due_before: Annotated[Optional[StrippedStr], Field(description="Only active tasks with dueDate <= this (ISO)")] = None,
+) -> str:
     """Filter active tasks by due-date range (client-side over undone tasks)."""
     try:
-        after = datetime.fromisoformat(params.due_after.replace("Z", "+00:00")).date() if params.due_after else None
-        before = datetime.fromisoformat(params.due_before.replace("Z", "+00:00")).date() if params.due_before else None
+        after = datetime.fromisoformat(due_after.replace("Z", "+00:00")).date() if due_after else None
+        before = datetime.fromisoformat(due_before.replace("Z", "+00:00")).date() if due_before else None
 
         def matches(task):
             if task.get("status") == 2:
@@ -1218,7 +1156,8 @@ async def ticktick_filter_by_due_date(params: FilterByDueDateInput) -> str:
         tasks = await _get_all_tasks_filtered(filter_fn=matches)
         tasks = [t for t in tasks if matches(t)]
         result = [_format_task(t) | {"project_name": t.get("_project_name")} for t in tasks]
-        return json.dumps({"filters": params.model_dump(exclude_none=True), "count": len(result), "tasks": result}, indent=2)
+        filters = {k: v for k, v in {"due_after": due_after, "due_before": due_before}.items() if v is not None}
+        return json.dumps({"filters": filters, "count": len(result), "tasks": result}, indent=2)
     except Exception as e:
         return _handle_error(e)
 
@@ -1233,7 +1172,11 @@ async def ticktick_filter_by_due_date(params: FilterByDueDateInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_get_completed_tasks(params: CompletedTasksInput) -> str:
+async def ticktick_get_completed_tasks(
+    project_id: Annotated[StrippedStr, Field(description="Project ID to list completed tasks from", min_length=1)],
+    start_date: Annotated[Optional[StrippedStr], Field(description="Start of time range (ISO). Filters tasks where completedTime >= start_date")] = None,
+    end_date: Annotated[Optional[StrippedStr], Field(description="End of time range (ISO). Filters tasks where completedTime <= end_date")] = None,
+) -> str:
     """Get completed tasks from a specific project. Useful for reviewing what you've accomplished.
 
     Examples:
@@ -1241,11 +1184,11 @@ async def ticktick_get_completed_tasks(params: CompletedTasksInput) -> str:
         - "Show me finished tasks"
     """
     try:
-        payload = {"projectIds": [params.project_id]}
-        if params.start_date:
-            payload["startDate"] = _normalize_due_date(params.start_date)
-        if params.end_date:
-            payload["endDate"] = _normalize_due_date(params.end_date)
+        payload = {"projectIds": [project_id]}
+        if start_date:
+            payload["startDate"] = _normalize_due_date(start_date)
+        if end_date:
+            payload["endDate"] = _normalize_due_date(end_date)
 
         tasks = await _make_request("POST", "task/completed", json=payload)
         result = [_format_task(t) for t in tasks]
@@ -1268,7 +1211,12 @@ async def ticktick_get_completed_tasks(params: CompletedTasksInput) -> str:
         "openWorldHint": True,
     },
 )
-async def ticktick_update_project(params: ProjectIdInput, name: Optional[str] = None, color: Optional[str] = None, view_mode: Optional[str] = None) -> str:
+async def ticktick_update_project(
+    project_id: Annotated[StrippedStr, Field(description="ID of the project", min_length=1)],
+    name: Optional[StrippedStr] = None,
+    color: Optional[StrippedStr] = None,
+    view_mode: Optional[StrippedStr] = None,
+) -> str:
     """Update a project's name, color, or view mode.
 
     Examples:
@@ -1276,9 +1224,9 @@ async def ticktick_update_project(params: ProjectIdInput, name: Optional[str] = 
         - "Change the project color to blue"
     """
     try:
-        current = await _make_request("GET", f"project/{params.project_id}")
+        current = await _make_request("GET", f"project/{project_id}")
         payload: Dict[str, Any] = {
-            "id": params.project_id,
+            "id": project_id,
             "name": name if name else current.get("name"),
         }
         if color:
@@ -1286,7 +1234,7 @@ async def ticktick_update_project(params: ProjectIdInput, name: Optional[str] = 
         if view_mode:
             payload["viewMode"] = view_mode
 
-        project = await _make_request("POST", f"project/{params.project_id}", json=payload)
+        project = await _make_request("POST", f"project/{project_id}", json=payload)
         return json.dumps({"success": True, "project": {
             "id": project.get("id"),
             "name": project.get("name"),
@@ -1306,14 +1254,16 @@ async def ticktick_update_project(params: ProjectIdInput, name: Optional[str] = 
         "openWorldHint": True,
     },
 )
-async def ticktick_get_project_with_tasks(params: ProjectIdInput) -> str:
+async def ticktick_get_project_with_tasks(
+    project_id: Annotated[StrippedStr, Field(description="ID of the project", min_length=1)],
+) -> str:
     """Get a project's details together with all its undone tasks in one call.
 
     Examples:
         - "Show me my Work project and everything in it"
     """
     try:
-        data = await _make_request("GET", f"project/{params.project_id}/data")
+        data = await _make_request("GET", f"project/{project_id}/data")
         project_info = data.get("project", {})
         tasks = [t for t in data.get("tasks", []) if t.get("status") != 2]
         return json.dumps({
@@ -1356,37 +1306,31 @@ async def ticktick_get_user_preferences() -> str:
 # TOOLS: Focus API
 # =====================
 
-class GetFocusInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-    from_date: str = Field(..., description="Range start (ISO date or datetime)")
-    to_date: str = Field(..., description="Range end (ISO date or datetime)")
-    focus_type: int = Field(..., description="0=Pomodoro, 1=Timing", ge=0, le=1)
-
-
 @mcp.tool(name="ticktick_get_focus",
     annotations={"title":"Get Focus Sessions","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
-async def ticktick_get_focus(params: GetFocusInput) -> str:
+async def ticktick_get_focus(
+    from_date: Annotated[StrippedStr, Field(description="Range start (ISO date or datetime)")],
+    to_date: Annotated[StrippedStr, Field(description="Range end (ISO date or datetime)")],
+    focus_type: Annotated[int, Field(description="0=Pomodoro, 1=Timing", ge=0, le=1)],
+) -> str:
     """Get focus/pomodoro sessions in a time range. API caps range to 30 days."""
     try:
-        qp = {"from": _normalize_due_date(params.from_date), "to": _normalize_due_date(params.to_date), "type": params.focus_type}
+        qp = {"from": _normalize_due_date(from_date), "to": _normalize_due_date(to_date), "type": focus_type}
         focuses = await _make_request("GET", "focus", params=qp)
         return json.dumps({"count": len(focuses), "focuses": focuses}, indent=2)
     except Exception as e:
         return _handle_error(e)
 
 
-class FocusByIdInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-    focus_id: str = Field(..., min_length=1)
-    focus_type: int = Field(..., description="0=Pomodoro, 1=Timing", ge=0, le=1)
-
-
 @mcp.tool(name="ticktick_get_focus_by_id",
     annotations={"title":"Get Focus by ID","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
-async def ticktick_get_focus_by_id(params: FocusByIdInput) -> str:
+async def ticktick_get_focus_by_id(
+    focus_id: Annotated[StrippedStr, Field(min_length=1)],
+    focus_type: Annotated[int, Field(description="0=Pomodoro, 1=Timing", ge=0, le=1)],
+) -> str:
     """Get a single focus/pomodoro session by ID."""
     try:
-        focus = await _make_request("GET", f"focus/{params.focus_id}", params={"type": params.focus_type})
+        focus = await _make_request("GET", f"focus/{focus_id}", params={"type": focus_type})
         return json.dumps({"focus": focus}, indent=2)
     except Exception as e:
         return _handle_error(e)
@@ -1394,10 +1338,13 @@ async def ticktick_get_focus_by_id(params: FocusByIdInput) -> str:
 
 @mcp.tool(name="ticktick_delete_focus",
     annotations={"title":"Delete Focus","readOnlyHint":False,"destructiveHint":True,"idempotentHint":False,"openWorldHint":True})
-async def ticktick_delete_focus(params: FocusByIdInput) -> str:
+async def ticktick_delete_focus(
+    focus_id: Annotated[StrippedStr, Field(min_length=1)],
+    focus_type: Annotated[int, Field(description="0=Pomodoro, 1=Timing", ge=0, le=1)],
+) -> str:
     """Delete a focus/pomodoro session by ID."""
     try:
-        await _make_request("DELETE", f"focus/{params.focus_id}", params={"type": params.focus_type})
+        await _make_request("DELETE", f"focus/{focus_id}", params={"type": focus_type})
         return json.dumps({"success": True}, indent=2)
     except Exception as e:
         return _handle_error(e)
@@ -1406,11 +1353,6 @@ async def ticktick_delete_focus(params: FocusByIdInput) -> str:
 # =====================
 # TOOLS: Habit API
 # =====================
-
-class HabitIdInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-    habit_id: str = Field(..., min_length=1)
-
 
 @mcp.tool(name="ticktick_get_all_habits",
     annotations={"title":"Get All Habits","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
@@ -1425,66 +1367,61 @@ async def ticktick_get_all_habits() -> str:
 
 @mcp.tool(name="ticktick_get_habit",
     annotations={"title":"Get Habit by ID","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
-async def ticktick_get_habit(params: HabitIdInput) -> str:
+async def ticktick_get_habit(
+    habit_id: Annotated[StrippedStr, Field(min_length=1)],
+) -> str:
     """Get a single habit by ID."""
     try:
-        habit = await _make_request("GET", f"habit/{params.habit_id}")
+        habit = await _make_request("GET", f"habit/{habit_id}")
         return json.dumps({"habit": habit}, indent=2)
     except Exception as e:
         return _handle_error(e)
 
 
-class CreateHabitInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-    name: str = Field(..., max_length=1000)
-    icon_res: Optional[str] = None
-    color: Optional[str] = None
-    type: Optional[str] = None
-    goal: Optional[float] = None
-    step: Optional[float] = None
-    unit: Optional[str] = None
-    repeat_rule: Optional[str] = None
-    reminders: Optional[List[str]] = None
-    record_enable: Optional[bool] = None
+_HABIT_CAMEL = {
+    "icon_res": "iconRes",
+    "repeat_rule": "repeatRule",
+    "record_enable": "recordEnable",
+}
 
 
-class UpdateHabitInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-    habit_id: str = Field(..., min_length=1)
-    name: Optional[str] = None
-    icon_res: Optional[str] = None
-    color: Optional[str] = None
-    type: Optional[str] = None
-    goal: Optional[float] = None
-    step: Optional[float] = None
-    unit: Optional[str] = None
-    repeat_rule: Optional[str] = None
-    reminders: Optional[List[str]] = None
-    record_enable: Optional[bool] = None
-
-
-def _build_habit_payload(params) -> Dict[str, Any]:
-    """Build a camelCase JSON payload from a habit input model."""
-    payload: Dict[str, Any] = {}
-    for key in ("name", "color", "type", "goal", "step", "unit", "reminders"):
-        val = getattr(params, key)
-        if val is not None:
-            payload[key] = val
-    if params.icon_res is not None:
-        payload["iconRes"] = params.icon_res
-    if params.repeat_rule is not None:
-        payload["repeatRule"] = params.repeat_rule
-    if params.record_enable is not None:
-        payload["recordEnable"] = params.record_enable
-    return payload
+def _build_habit_payload(**fields: Any) -> Dict[str, Any]:
+    """Build a camelCase JSON payload from habit arguments."""
+    return {
+        _HABIT_CAMEL.get(key, key): value
+        for key, value in fields.items()
+        if value is not None
+    }
 
 
 @mcp.tool(name="ticktick_create_habit",
     annotations={"title":"Create Habit","readOnlyHint":False,"destructiveHint":False,"idempotentHint":False,"openWorldHint":True})
-async def ticktick_create_habit(params: CreateHabitInput) -> str:
+async def ticktick_create_habit(
+    name: Annotated[StrippedStr, Field(max_length=1000)],
+    icon_res: Optional[StrippedStr] = None,
+    color: Optional[StrippedStr] = None,
+    type: Optional[StrippedStr] = None,
+    goal: Optional[float] = None,
+    step: Optional[float] = None,
+    unit: Optional[StrippedStr] = None,
+    repeat_rule: Optional[StrippedStr] = None,
+    reminders: Optional[List[StrippedStr]] = None,
+    record_enable: Optional[bool] = None,
+) -> str:
     """Create a new habit."""
     try:
-        payload = _build_habit_payload(params)
+        payload = _build_habit_payload(
+            name=name,
+            icon_res=icon_res,
+            color=color,
+            type=type,
+            goal=goal,
+            step=step,
+            unit=unit,
+            repeat_rule=repeat_rule,
+            reminders=reminders,
+            record_enable=record_enable,
+        )
         habit = await _make_request("POST", "habit", json=payload)
         return json.dumps({"habit": habit}, indent=2)
     except Exception as e:
@@ -1493,51 +1430,64 @@ async def ticktick_create_habit(params: CreateHabitInput) -> str:
 
 @mcp.tool(name="ticktick_update_habit",
     annotations={"title":"Update Habit","readOnlyHint":False,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
-async def ticktick_update_habit(params: UpdateHabitInput) -> str:
+async def ticktick_update_habit(
+    habit_id: Annotated[StrippedStr, Field(min_length=1)],
+    name: Optional[StrippedStr] = None,
+    icon_res: Optional[StrippedStr] = None,
+    color: Optional[StrippedStr] = None,
+    type: Optional[StrippedStr] = None,
+    goal: Optional[float] = None,
+    step: Optional[float] = None,
+    unit: Optional[StrippedStr] = None,
+    repeat_rule: Optional[StrippedStr] = None,
+    reminders: Optional[List[StrippedStr]] = None,
+    record_enable: Optional[bool] = None,
+) -> str:
     """Update an existing habit by ID."""
     try:
-        payload = _build_habit_payload(params)
-        habit = await _make_request("POST", f"habit/{params.habit_id}", json=payload)
+        payload = _build_habit_payload(
+            name=name,
+            icon_res=icon_res,
+            color=color,
+            type=type,
+            goal=goal,
+            step=step,
+            unit=unit,
+            repeat_rule=repeat_rule,
+            reminders=reminders,
+            record_enable=record_enable,
+        )
+        habit = await _make_request("POST", f"habit/{habit_id}", json=payload)
         return json.dumps({"habit": habit}, indent=2)
     except Exception as e:
         return _handle_error(e)
 
 
-class CreateCheckinInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-    habit_id: str = Field(..., min_length=1)
-    stamp: int = Field(..., description="Date stamp YYYYMMDD, e.g. 20260714")
-    time: Optional[str] = None
-    op_time: Optional[str] = None
-    value: Optional[float] = 1.0
-    goal: Optional[float] = 1.0
-    status: Optional[int] = None
-
-
-class GetCheckinsInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True, validate_assignment=True, extra="forbid")
-    habit_ids: List[str] = Field(..., min_length=1)
-    from_stamp: int = Field(..., description="Start date YYYYMMDD")
-    to_stamp: int = Field(..., description="End date YYYYMMDD")
-
-
 @mcp.tool(name="ticktick_create_habit_checkin",
     annotations={"title":"Create Habit Checkin","readOnlyHint":False,"destructiveHint":False,"idempotentHint":False,"openWorldHint":True})
-async def ticktick_create_habit_checkin(params: CreateCheckinInput) -> str:
+async def ticktick_create_habit_checkin(
+    habit_id: Annotated[StrippedStr, Field(min_length=1)],
+    stamp: Annotated[int, Field(description="Date stamp YYYYMMDD, e.g. 20260714")],
+    time: Optional[StrippedStr] = None,
+    op_time: Optional[StrippedStr] = None,
+    value: Optional[float] = 1.0,
+    goal: Optional[float] = 1.0,
+    status: Optional[int] = None,
+) -> str:
     """Create a habit check-in (log progress for a date)."""
     try:
-        payload: Dict[str, Any] = {"stamp": params.stamp}
-        if params.time is not None:
-            payload["time"] = params.time
-        if params.op_time is not None:
-            payload["opTime"] = params.op_time
-        if params.value is not None:
-            payload["value"] = params.value
-        if params.goal is not None:
-            payload["goal"] = params.goal
-        if params.status is not None:
-            payload["status"] = params.status
-        checkin = await _make_request("POST", f"habit/{params.habit_id}/checkin", json=payload)
+        payload: Dict[str, Any] = {"stamp": stamp}
+        if time is not None:
+            payload["time"] = time
+        if op_time is not None:
+            payload["opTime"] = op_time
+        if value is not None:
+            payload["value"] = value
+        if goal is not None:
+            payload["goal"] = goal
+        if status is not None:
+            payload["status"] = status
+        checkin = await _make_request("POST", f"habit/{habit_id}/checkin", json=payload)
         return json.dumps({"checkin": checkin}, indent=2)
     except Exception as e:
         return _handle_error(e)
@@ -1545,13 +1495,17 @@ async def ticktick_create_habit_checkin(params: CreateCheckinInput) -> str:
 
 @mcp.tool(name="ticktick_get_habit_checkins",
     annotations={"title":"Get Habit Checkins","readOnlyHint":True,"destructiveHint":False,"idempotentHint":True,"openWorldHint":True})
-async def ticktick_get_habit_checkins(params: GetCheckinsInput) -> str:
+async def ticktick_get_habit_checkins(
+    habit_ids: Annotated[List[StrippedStr], Field(min_length=1)],
+    from_stamp: Annotated[int, Field(description="Start date YYYYMMDD")],
+    to_stamp: Annotated[int, Field(description="End date YYYYMMDD")],
+) -> str:
     """Get habit check-ins for one or more habits in a date range (stamps YYYYMMDD)."""
     try:
         qp = {
-            "habitIds": ",".join(params.habit_ids),
-            "from": params.from_stamp,
-            "to": params.to_stamp,
+            "habitIds": ",".join(habit_ids),
+            "from": from_stamp,
+            "to": to_stamp,
         }
         checkins = await _make_request("GET", "habit/checkins", params=qp)
         return json.dumps({"count": len(checkins), "checkins": checkins}, indent=2)
@@ -1559,5 +1513,10 @@ async def ticktick_get_habit_checkins(params: GetCheckinsInput) -> str:
         return _handle_error(e)
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Console-script entry point (`ticktick-mcp`)."""
     mcp.run()
+
+
+if __name__ == "__main__":
+    main()

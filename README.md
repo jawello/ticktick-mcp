@@ -201,7 +201,8 @@ TICKTICK_TOKEN_URL=https://dida365.com/oauth/token
 ## Architecture
 
 ```
-server.py              # 20 MCP tools, async httpx, Pydantic validation
+ticktick_mcp/server.py # All MCP tools, async httpx, flat tool arguments
+server.py              # Thin entry point re-exporting the package
 setup_auth.py          # One-time OAuth 2.0 setup (browser-based)
 ~/.ticktick_mcp/       # Token storage (auto-refreshed)
 skills/ticktick/       # Claude skill for natural task language
@@ -209,7 +210,7 @@ skills/ticktick/       # Claude skill for natural task language
 
 **Design choices:**
 - **Async everywhere** -- `httpx.AsyncClient` for non-blocking API calls
-- **Pydantic input models** -- Type-safe, validated inputs with clear error messages
+- **Flat tool arguments** -- `Annotated[T, Field(...)]` per argument, not a single `params` object: agents reliably produce flat arguments and routinely drop a wrapper
 - **MCP annotations** -- `readOnlyHint`, `destructiveHint` for safer tool usage
 - **Auto token refresh** -- Tokens refresh transparently with a 60-second buffer
 

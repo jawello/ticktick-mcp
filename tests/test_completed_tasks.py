@@ -9,11 +9,9 @@ async def test_get_completed_tasks_calls_correct_endpoint(mock_api):
     ]
     mock_api.return_value = completed
 
-    from ticktick_mcp.server import ticktick_get_completed_tasks, CompletedTasksInput
+    from ticktick_mcp.server import ticktick_get_completed_tasks
 
-    result = await ticktick_get_completed_tasks(
-        CompletedTasksInput(project_id="p1")
-    )
+    result = await ticktick_get_completed_tasks(project_id="p1")
     data = json.loads(result)
 
     # Correct endpoint + method (the bug was calling GET project/{id}/data)
@@ -33,15 +31,13 @@ async def test_get_completed_tasks_calls_correct_endpoint(mock_api):
 async def test_get_completed_tasks_with_date_range_passes_start_end(mock_api):
     mock_api.return_value = []
 
-    from ticktick_mcp.server import ticktick_get_completed_tasks, CompletedTasksInput
+    from ticktick_mcp.server import ticktick_get_completed_tasks
 
     await ticktick_get_completed_tasks(
-        CompletedTasksInput(
             project_id="p1",
             start_date="2026-07-01",
             end_date="2026-07-14",
         )
-    )
     body = mock_api.await_args.kwargs["json"]
     assert body["startDate"].startswith("2026-07-01")
     assert body["endDate"].startswith("2026-07-14")
@@ -50,8 +46,6 @@ async def test_get_completed_tasks_with_date_range_passes_start_end(mock_api):
 
 async def test_get_completed_tasks_empty(mock_api):
     mock_api.return_value = []
-    from ticktick_mcp.server import ticktick_get_completed_tasks, CompletedTasksInput
-    result = json.loads(await ticktick_get_completed_tasks(
-        CompletedTasksInput(project_id="p1")
-    ))
+    from ticktick_mcp.server import ticktick_get_completed_tasks
+    result = json.loads(await ticktick_get_completed_tasks(project_id="p1"))
     assert result["count"] == 0
